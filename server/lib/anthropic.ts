@@ -1,62 +1,72 @@
 import Anthropic from '@anthropic-ai/sdk';
 
-// the newest Anthropic model is "claude-3-7-sonnet-20250219" which was released February 24, 2025. Do not change this unless explicitly requested by the user.
-
+// Create Anthropic client
 const anthropic = new Anthropic({
-  apiKey: process.env.ANTHROPIC_API_KEY || "",
+  apiKey: process.env.ANTHROPIC_API_KEY,
 });
 
-// Function to analyze argument truthfulness and clarity
+// the newest Anthropic model is "claude-3-7-sonnet-20250219" which was released February 24, 2025. 
+
+/**
+ * Analyzes an argument for truthfulness and clarity
+ * @param argumentText The content of the argument to analyze
+ * @param citations Array of citations referenced in the argument
+ * @returns Analysis results including verification status and detailed explanation
+ */
 export async function analyzeArgument(argumentText: string, citations: any[]): Promise<{
-  status: "verified" | "disputed" | "pending";
+  status: string;
   analysis: string;
   score: number;
 }> {
   try {
-    // Prepare context with citations
-    const citationsContext = citations.map((citation, index) => 
-      `[${index + 1}] ${citation.title}: ${citation.description}`
-    ).join('\n');
+    const citationsText = citations.map((citation, index) => 
+      `Citation ${index + 1}: "${citation.title}" from ${citation.source}${citation.url ? ` (${citation.url})` : ''} - ${citation.description}`
+    ).join('\n\n');
 
-    const prompt = `
-      Please analyze this debate argument for truthfulness and clarity:
-      
-      ARGUMENT:
-      ${argumentText}
-      
-      REFERENCED CITATIONS:
-      ${citationsContext}
-      
-      Evaluate the argument based on:
-      1. Factual accuracy (are claims supported by evidence?)
-      2. Logical coherence (does the argument flow logically?)
-      3. Citation quality (are citations from reliable sources?)
-      4. Context completeness (is important context missing?)
-      
-      Respond with JSON in this format:
-      {
-        "status": "verified" | "disputed" | "pending",
-        "analysis": "detailed explanation of your assessment",
-        "score": number between 0-1 indicating overall truthfulness and clarity
-      }
-    `;
+    const systemPrompt = `You are a debate fact-checker and argument analyst. 
+Your job is to assess arguments for truthfulness, logical consistency, and clarity.
+
+Review the given argument and its citations carefully, then provide:
+1. An overall verification status: "verified" (argument is largely accurate and well-supported), "disputed" (contains significant errors or unsupported claims), or "unverifiable" (insufficient evidence).
+2. A detailed analysis explaining your reasoning (2-3 paragraphs).
+3. A numerical score from 0-10 representing the overall quality, factual accuracy, and persuasiveness of the argument.
+
+Focus on factual accuracy, logical consistency, use of evidence, and clarity of expression.`;
 
     const response = await anthropic.messages.create({
-      model: "claude-3-7-sonnet-20250219",
-      system: "You are an objective fact-checker for a debate platform that verifies claims based on evidence and logical coherence.",
+      model: 'claude-3-7-sonnet-20250219',
       max_tokens: 1024,
+      system: systemPrompt,
       messages: [
-        { role: "user", content: prompt }
+        {
+          role: 'user',
+          content: `Please analyze this argument and its citations:
+
+ARGUMENT:
+${argumentText}
+
+CITATIONS:
+${citationsText}
+
+Provide your analysis in JSON format with the following structure:
+{
+  "status": "verified|disputed|unverifiable",
+  "analysis": "Your detailed analysis here...",
+  "score": score from 0-10
+}`
+        }
       ],
     });
 
-    // Get the text content from the response
-    const contentBlock = response.content[0];
-    const textContent = contentBlock.type === 'text' 
-      ? contentBlock.text 
-      : JSON.stringify({status: "pending", analysis: "Failed to parse AI response", score: 0});
+    // Parse the response to extract structured data
+    const content = response.content[0].text;
+    const jsonMatch = content.match(/\{[\s\S]*\}/);
     
-    const result = JSON.parse(textContent);
+    if (!jsonMatch) {
+      throw new Error("Could not extract JSON from Anthropic response");
+    }
+    
+    const result = JSON.parse(jsonMatch[0]);
     
     return {
       status: result.status,
@@ -64,63 +74,87 @@ export async function analyzeArgument(argumentText: string, citations: any[]): P
       score: result.score
     };
   } catch (error) {
-    console.error("Error analyzing argument:", error);
+    console.error("Error analyzing argument with Anthropic:", error);
+    
+    // Return a fallback response
     return {
-      status: "pending",
-      analysis: "Error analyzing argument. Please try again later.",
+      status: "unverifiable",
+      analysis: "We encountered an issue verifying this argument. Please try again later.",
       score: 0
     };
   }
 }
 
-// Function to verify citation
+/**
+ * Verifies the credibility and accuracy of a citation
+ * @param citation The citation object to verify
+ * @returns Verification results including status and reason for dispute if applicable
+ */
 export async function verifyCitation(citation: { title: string, source: string, url: string | null, description: string }): Promise<{
-  status: "verified" | "disputed" | "pending";
-  reason?: string;
+  status: string;
+  reason: string;
 }> {
   try {
-    const prompt = `
-      Please verify this citation for accuracy and reliability:
-      
-      CITATION:
-      Title: ${citation.title}
-      Source: ${citation.source}
-      URL: ${citation.url || "No URL provided"}
-      Description: ${citation.description}
-      
-      Evaluate the citation based on:
-      1. Source reliability (is the source reputable?)
-      2. Information accuracy (does the description match what the source likely says?)
-      3. Contextual relevance (is the citation relevant to debates?)
-      
-      Respond with JSON in this format:
-      {
-        "status": "verified" | "disputed" | "pending",
-        "reason": "explanation if disputed, or null if verified"
-      }
-    `;
+    const systemPrompt = `You are a citation verification assistant for a debate platform.
+Your job is to assess the credibility and accuracy of citations provided in arguments.
+
+For each citation, determine:
+1. Credibility: Is the source reputable and appropriate for academic or serious debate?
+2. Completeness: Does the citation contain all necessary information?
+3. Accuracy: Does the citation description accurately represent the source?
+4. Relevance: Is the citation relevant to the argument it supports?
+
+Provide a verification status:
+- "verified": Citation is from a credible source and appears accurate and relevant
+- "disputed": Citation has problems with credibility, accuracy, or relevance
+- "unverifiable": Cannot determine the citation's validity due to insufficient information
+
+If disputed, provide a clear explanation of the issues.`;
 
     const response = await anthropic.messages.create({
-      model: "claude-3-7-sonnet-20250219",
-      system: "You are an objective citation checker for a debate platform that verifies sources for reliability and accuracy.",
-      max_tokens: 1024,
+      model: 'claude-3-7-sonnet-20250219',
+      max_tokens: 800,
+      system: systemPrompt,
       messages: [
-        { role: "user", content: prompt }
+        {
+          role: 'user',
+          content: `Please verify this citation:
+
+Title: ${citation.title}
+Source: ${citation.source}
+URL: ${citation.url || 'Not provided'}
+Description: ${citation.description}
+
+Provide your verification in JSON format with the following structure:
+{
+  "status": "verified|disputed|unverifiable",
+  "reason": "Your explanation here, especially if disputed..."
+}`
+        }
       ],
     });
 
-    // Get the text content from the response
-    const contentBlock = response.content[0];
-    const textContent = contentBlock.type === 'text' 
-      ? contentBlock.text 
-      : JSON.stringify({status: "pending", reason: "Failed to parse AI response"});
+    // Parse the response to extract structured data
+    const content = response.content[0].text;
+    const jsonMatch = content.match(/\{[\s\S]*\}/);
     
-    return JSON.parse(textContent);
-  } catch (error) {
-    console.error("Error verifying citation:", error);
+    if (!jsonMatch) {
+      throw new Error("Could not extract JSON from Anthropic response");
+    }
+    
+    const result = JSON.parse(jsonMatch[0]);
+    
     return {
-      status: "pending",
-      reason: "Error verifying citation. Please try again later."
+      status: result.status,
+      reason: result.reason
+    };
+  } catch (error) {
+    console.error("Error verifying citation with Anthropic:", error);
+    
+    // Return a fallback response
+    return {
+      status: "unverifiable",
+      reason: "We encountered an issue verifying this citation. Please try again later."
     };
   }
 }

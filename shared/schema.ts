@@ -1,4 +1,4 @@
-import { pgTable, text, serial, integer, boolean, timestamp, doublePrecision } from "drizzle-orm/pg-core";
+import { pgTable, text, serial, integer, boolean, timestamp, doublePrecision, jsonb } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -95,5 +95,54 @@ export type InsertDebate = z.infer<typeof insertDebateSchema>;
 export type Argument = typeof debateArguments.$inferSelect;
 export type InsertArgument = z.infer<typeof insertArgumentSchema>;
 
+// Live Debate schema
+export const liveDebates = pgTable("live_debates", {
+  id: serial("id").primaryKey(),
+  debateId: integer("debate_id").notNull().references(() => debates.id),
+  status: text("status").notNull().default("scheduled"), // "scheduled", "live", "completed"
+  scheduledStartTime: timestamp("scheduled_start_time").notNull(),
+  actualStartTime: timestamp("actual_start_time"),
+  endTime: timestamp("end_time"),
+  proponentUserId: integer("proponent_user_id").notNull().references(() => users.id),
+  opponentUserId: integer("opponent_user_id").notNull().references(() => users.id),
+  moderatorUserId: integer("moderator_user_id").references(() => users.id),
+  roomId: text("room_id").notNull().unique(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const insertLiveDebateSchema = createInsertSchema(liveDebates).pick({
+  debateId: true,
+  scheduledStartTime: true,
+  proponentUserId: true,
+  opponentUserId: true,
+  moderatorUserId: true,
+  roomId: true,
+});
+
+// Recording schema
+export const recordings = pgTable("recordings", {
+  id: serial("id").primaryKey(),
+  liveDebateId: integer("live_debate_id").notNull().references(() => liveDebates.id),
+  filePath: text("file_path").notNull(),
+  duration: integer("duration").notNull(), // in seconds
+  transcription: text("transcription"),
+  highlights: jsonb("highlights").default([]),
+  aiSummary: text("ai_summary"),
+  status: text("status").notNull().default("processing"), // "processing", "completed", "failed"
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const insertRecordingSchema = createInsertSchema(recordings).pick({
+  liveDebateId: true,
+  filePath: true,
+  duration: true,
+});
+
 export type Citation = typeof citations.$inferSelect;
 export type InsertCitation = z.infer<typeof insertCitationSchema>;
+
+export type LiveDebate = typeof liveDebates.$inferSelect;
+export type InsertLiveDebate = z.infer<typeof insertLiveDebateSchema>;
+
+export type Recording = typeof recordings.$inferSelect;
+export type InsertRecording = z.infer<typeof insertRecordingSchema>;

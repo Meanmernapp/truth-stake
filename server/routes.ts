@@ -1,12 +1,26 @@
 import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "http";
+import { WebSocketServer, WebSocket } from "ws";
 import { storage } from "./storage";
 import { z } from "zod";
+import * as fs from "fs";
+import * as path from "path";
+import * as crypto from "crypto";
+import multer from "multer";
+
+// Extended WebSocket interface with our custom properties
+interface ExtendedWebSocket extends WebSocket {
+  userId?: number;
+  username?: string;
+  role?: string;
+}
 import { 
   insertUserSchema, 
   insertDebateSchema, 
   insertArgumentSchema, 
-  insertCitationSchema 
+  insertCitationSchema,
+  insertLiveDebateSchema,
+  insertRecordingSchema
 } from "@shared/schema";
 import { analyzeArgument, verifyCitation } from "./lib/anthropic";
 
@@ -322,7 +336,418 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Live Debate routes
+  app.get("/api/live-debates", async (req: Request, res: Response) => {
+    try {
+      const status = req.query.status as string;
+      let liveDebates;
+      
+      if (status && ["scheduled", "live", "completed"].includes(status)) {
+        liveDebates = await storage.getLiveDebatesByStatus(status);
+      } else {
+        // Return all live debates by getting each status and combining
+        const scheduled = await storage.getLiveDebatesByStatus("scheduled");
+        const live = await storage.getLiveDebatesByStatus("live");
+        const completed = await storage.getLiveDebatesByStatus("completed");
+        liveDebates = [...scheduled, ...live, ...completed];
+      }
+      
+      res.status(200).json(liveDebates);
+    } catch (error) {
+      res.status(500).json({ message: "Error fetching live debates" });
+    }
+  });
+
+  app.get("/api/live-debates/:id", async (req: Request, res: Response) => {
+    try {
+      const liveDebateId = parseInt(req.params.id);
+      
+      if (isNaN(liveDebateId)) {
+        return res.status(400).json({ message: "Invalid live debate ID" });
+      }
+      
+      const liveDebate = await storage.getLiveDebate(liveDebateId);
+      
+      if (!liveDebate) {
+        return res.status(404).json({ message: "Live debate not found" });
+      }
+      
+      res.status(200).json(liveDebate);
+    } catch (error) {
+      res.status(500).json({ message: "Error fetching live debate" });
+    }
+  });
+
+  app.get("/api/debates/:debateId/live", async (req: Request, res: Response) => {
+    try {
+      const debateId = parseInt(req.params.debateId);
+      
+      if (isNaN(debateId)) {
+        return res.status(400).json({ message: "Invalid debate ID" });
+      }
+      
+      const liveDebate = await storage.getLiveDebateByDebateId(debateId);
+      
+      if (!liveDebate) {
+        return res.status(404).json({ message: "Live debate not found for this debate" });
+      }
+      
+      res.status(200).json(liveDebate);
+    } catch (error) {
+      res.status(500).json({ message: "Error fetching live debate" });
+    }
+  });
+
+  app.post("/api/live-debates", async (req: Request, res: Response) => {
+    try {
+      const liveDebateData = insertLiveDebateSchema.parse(req.body);
+      
+      // Verify debate exists
+      const debate = await storage.getDebate(liveDebateData.debateId);
+      if (!debate) {
+        return res.status(404).json({ message: "Debate not found" });
+      }
+      
+      // Verify users exist
+      const proponent = await storage.getUser(liveDebateData.proponentUserId);
+      if (!proponent) {
+        return res.status(404).json({ message: "Proponent user not found" });
+      }
+      
+      const opponent = await storage.getUser(liveDebateData.opponentUserId);
+      if (!opponent) {
+        return res.status(404).json({ message: "Opponent user not found" });
+      }
+      
+      // Verify moderator exists if provided
+      if (liveDebateData.moderatorUserId) {
+        const moderator = await storage.getUser(liveDebateData.moderatorUserId);
+        if (!moderator) {
+          return res.status(404).json({ message: "Moderator user not found" });
+        }
+      }
+      
+      // Create a room ID (use a UUID or similar)
+      const roomId = `room_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+      
+      const liveDebate = await storage.createLiveDebate({
+        ...liveDebateData,
+        roomId
+      });
+      
+      res.status(201).json(liveDebate);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: "Invalid live debate data", errors: error.errors });
+      }
+      res.status(500).json({ message: "Error creating live debate" });
+    }
+  });
+
+  app.patch("/api/live-debates/:id/status", async (req: Request, res: Response) => {
+    try {
+      const liveDebateId = parseInt(req.params.id);
+      
+      if (isNaN(liveDebateId)) {
+        return res.status(400).json({ message: "Invalid live debate ID" });
+      }
+      
+      const { status } = req.body;
+      
+      if (!status || !["scheduled", "live", "completed"].includes(status)) {
+        return res.status(400).json({ message: "Invalid status. Must be one of: scheduled, live, completed" });
+      }
+      
+      const liveDebate = await storage.getLiveDebate(liveDebateId);
+      if (!liveDebate) {
+        return res.status(404).json({ message: "Live debate not found" });
+      }
+      
+      let startTime: Date | undefined;
+      let endTime: Date | undefined;
+      
+      if (status === "live" && liveDebate.status !== "live") {
+        startTime = new Date();
+      } else if (status === "completed" && liveDebate.status !== "completed") {
+        endTime = new Date();
+      }
+      
+      const updatedLiveDebate = await storage.updateLiveDebateStatus(
+        liveDebateId,
+        status,
+        startTime,
+        endTime
+      );
+      
+      res.status(200).json(updatedLiveDebate);
+    } catch (error) {
+      res.status(500).json({ message: "Error updating live debate status" });
+    }
+  });
+
+  // Recording routes
+  app.get("/api/recordings/:id", async (req: Request, res: Response) => {
+    try {
+      const recordingId = parseInt(req.params.id);
+      
+      if (isNaN(recordingId)) {
+        return res.status(400).json({ message: "Invalid recording ID" });
+      }
+      
+      const recording = await storage.getRecording(recordingId);
+      
+      if (!recording) {
+        return res.status(404).json({ message: "Recording not found" });
+      }
+      
+      res.status(200).json(recording);
+    } catch (error) {
+      res.status(500).json({ message: "Error fetching recording" });
+    }
+  });
+
+  app.get("/api/live-debates/:liveDebateId/recordings", async (req: Request, res: Response) => {
+    try {
+      const liveDebateId = parseInt(req.params.liveDebateId);
+      
+      if (isNaN(liveDebateId)) {
+        return res.status(400).json({ message: "Invalid live debate ID" });
+      }
+      
+      const recordings = await storage.getRecordingsByLiveDebate(liveDebateId);
+      
+      res.status(200).json(recordings);
+    } catch (error) {
+      res.status(500).json({ message: "Error fetching recordings" });
+    }
+  });
+
+  app.post("/api/recordings", async (req: Request, res: Response) => {
+    try {
+      const recordingData = insertRecordingSchema.parse(req.body);
+      
+      // Verify live debate exists
+      const liveDebate = await storage.getLiveDebate(recordingData.liveDebateId);
+      if (!liveDebate) {
+        return res.status(404).json({ message: "Live debate not found" });
+      }
+      
+      const recording = await storage.createRecording(recordingData);
+      
+      res.status(201).json(recording);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: "Invalid recording data", errors: error.errors });
+      }
+      res.status(500).json({ message: "Error creating recording" });
+    }
+  });
+
+  app.patch("/api/recordings/:id/transcription", async (req: Request, res: Response) => {
+    try {
+      const recordingId = parseInt(req.params.id);
+      
+      if (isNaN(recordingId)) {
+        return res.status(400).json({ message: "Invalid recording ID" });
+      }
+      
+      const { transcription, aiSummary } = req.body;
+      
+      if (!transcription) {
+        return res.status(400).json({ message: "Transcription is required" });
+      }
+      
+      const recording = await storage.getRecording(recordingId);
+      if (!recording) {
+        return res.status(404).json({ message: "Recording not found" });
+      }
+      
+      const updatedRecording = await storage.updateRecordingTranscription(
+        recordingId,
+        transcription,
+        aiSummary
+      );
+      
+      res.status(200).json(updatedRecording);
+    } catch (error) {
+      res.status(500).json({ message: "Error updating recording transcription" });
+    }
+  });
+
+  app.patch("/api/recordings/:id/highlights", async (req: Request, res: Response) => {
+    try {
+      const recordingId = parseInt(req.params.id);
+      
+      if (isNaN(recordingId)) {
+        return res.status(400).json({ message: "Invalid recording ID" });
+      }
+      
+      const { highlights } = req.body;
+      
+      if (!Array.isArray(highlights)) {
+        return res.status(400).json({ message: "Highlights must be an array" });
+      }
+      
+      const recording = await storage.getRecording(recordingId);
+      if (!recording) {
+        return res.status(404).json({ message: "Recording not found" });
+      }
+      
+      const updatedRecording = await storage.updateRecordingHighlights(
+        recordingId,
+        highlights
+      );
+      
+      res.status(200).json(updatedRecording);
+    } catch (error) {
+      res.status(500).json({ message: "Error updating recording highlights" });
+    }
+  });
+
+  // File upload routes
+  // Set up multer storage configuration
+  const uploadsDir = path.join(process.cwd(), 'uploads');
+  // Create uploads directory if it doesn't exist
+  if (!fs.existsSync(uploadsDir)) {
+    fs.mkdirSync(uploadsDir, { recursive: true });
+  }
+
+  // Configure storage
+  const storage2 = multer.diskStorage({
+    destination: (_req, _file, cb) => {
+      cb(null, uploadsDir);
+    },
+    filename: (_req, file, cb) => {
+      // Generate a unique filename to prevent overwriting
+      const uniquePrefix = `${Date.now()}-${crypto.randomBytes(8).toString('hex')}`;
+      const ext = path.extname(file.originalname);
+      cb(null, `${uniquePrefix}${ext}`);
+    }
+  });
+
+  const upload = multer({ storage: storage2 });
+
+  app.post('/api/uploads', upload.single('file'), async (req: Request, res: Response) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ message: 'No file uploaded' });
+      }
+
+      const filePath = path.relative(process.cwd(), req.file.path);
+      
+      res.status(201).json({ filePath });
+    } catch (error) {
+      console.error("Error uploading file:", error);
+      res.status(500).json({ message: 'Error uploading file' });
+    }
+  });
+
   // Create server
   const httpServer = createServer(app);
+  
+  // Create WebSocket server
+  const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+  
+  // Store connected clients by room ID
+  const rooms = new Map<string, Set<ExtendedWebSocket>>();
+  
+  wss.on('connection', (ws: ExtendedWebSocket, req) => {
+    console.log('WebSocket client connected');
+    
+    // Parse URL to get room ID
+    const url = new URL(req.url || '', `http://${req.headers.host}`);
+    const roomId = url.searchParams.get('roomId');
+    
+    if (!roomId) {
+      console.log('No room ID provided, closing connection');
+      ws.close(1008, 'Room ID is required');
+      return;
+    }
+    
+    // Add client to room
+    if (!rooms.has(roomId)) {
+      rooms.set(roomId, new Set());
+    }
+    const room = rooms.get(roomId)!;
+    room.add(ws);
+    
+    // Set user info if provided
+    const userId = url.searchParams.get('userId');
+    const username = url.searchParams.get('username');
+    const role = url.searchParams.get('role');
+    
+    if (userId && username && role) {
+      ws.userId = parseInt(userId);
+      ws.username = username;
+      ws.role = role;
+      
+      // Notify others that user joined
+      broadcastToRoom(roomId, {
+        type: 'user-joined',
+        userId: ws.userId,
+        username: ws.username,
+        role: ws.role,
+        timestamp: new Date().toISOString()
+      }, ws);
+    }
+    
+    // Handle messages
+    ws.on('message', (message) => {
+      try {
+        const data = JSON.parse(message.toString());
+        console.log(`Received message in room ${roomId}:`, data);
+        
+        // Add sender info and timestamp
+        data.senderId = ws.userId;
+        data.senderName = ws.username;
+        data.senderRole = ws.role;
+        data.timestamp = new Date().toISOString();
+        
+        // Broadcast to other clients in room
+        broadcastToRoom(roomId, data, ws);
+      } catch (error) {
+        console.error('Error parsing WebSocket message:', error);
+      }
+    });
+    
+    // Handle disconnection
+    ws.on('close', () => {
+      console.log('WebSocket client disconnected');
+      
+      // Remove from room
+      if (rooms.has(roomId)) {
+        const room = rooms.get(roomId)!;
+        room.delete(ws);
+        
+        // Clean up empty rooms
+        if (room.size === 0) {
+          rooms.delete(roomId);
+        } else if (ws.userId && ws.username) {
+          // Notify others that user left
+          broadcastToRoom(roomId, {
+            type: 'user-left',
+            userId: ws.userId,
+            username: ws.username,
+            timestamp: new Date().toISOString()
+          });
+        }
+      }
+    });
+  });
+  
+  // Helper function to broadcast to all clients in a room except sender
+  function broadcastToRoom(roomId: string, data: any, exclude?: ExtendedWebSocket) {
+    if (!rooms.has(roomId)) return;
+    
+    const room = rooms.get(roomId)!;
+    const message = JSON.stringify(data);
+    
+    room.forEach((client) => {
+      if (client !== exclude && client.readyState === WebSocket.OPEN) {
+        client.send(message);
+      }
+    });
+  }
+  
   return httpServer;
 }

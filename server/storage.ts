@@ -1,8 +1,10 @@
 import {
   users, User, InsertUser,
   debates, Debate, InsertDebate,
-  arguments as dbArguments, Argument, InsertArgument,
-  citations, Citation, InsertCitation
+  debateArguments, Argument, InsertArgument,
+  citations, Citation, InsertCitation,
+  liveDebates, LiveDebate, InsertLiveDebate,
+  recordings, Recording, InsertRecording
 } from "@shared/schema";
 
 export interface IStorage {
@@ -31,6 +33,21 @@ export interface IStorage {
   getCitationsByArgument(argumentId: number): Promise<Citation[]>;
   createCitation(citation: InsertCitation): Promise<Citation>;
   updateCitationVerification(citationId: number, status: string, disputeReason?: string): Promise<Citation>;
+  
+  // Live Debate methods
+  getLiveDebate(id: number): Promise<LiveDebate | undefined>;
+  getLiveDebateByDebateId(debateId: number): Promise<LiveDebate | undefined>;
+  getLiveDebatesByStatus(status: string): Promise<LiveDebate[]>;
+  createLiveDebate(liveDebate: InsertLiveDebate): Promise<LiveDebate>;
+  updateLiveDebateStatus(liveDebateId: number, status: string, startTime?: Date, endTime?: Date): Promise<LiveDebate>;
+  
+  // Recording methods
+  getRecording(id: number): Promise<Recording | undefined>;
+  getRecordingsByLiveDebate(liveDebateId: number): Promise<Recording[]>;
+  createRecording(recording: InsertRecording): Promise<Recording>;
+  updateRecordingStatus(recordingId: number, status: string): Promise<Recording>;
+  updateRecordingTranscription(recordingId: number, transcription: string, aiSummary?: string): Promise<Recording>;
+  updateRecordingHighlights(recordingId: number, highlights: any[]): Promise<Recording>;
 }
 
 export class MemStorage implements IStorage {
@@ -38,22 +55,30 @@ export class MemStorage implements IStorage {
   private debates: Map<number, Debate>;
   private arguments: Map<number, Argument>;
   private citations: Map<number, Citation>;
+  private liveDebates: Map<number, LiveDebate>;
+  private recordings: Map<number, Recording>;
   
   private userId: number;
   private debateId: number;
   private argumentId: number;
   private citationId: number;
+  private liveDebateId: number;
+  private recordingId: number;
 
   constructor() {
     this.users = new Map();
     this.debates = new Map();
     this.arguments = new Map();
     this.citations = new Map();
+    this.liveDebates = new Map();
+    this.recordings = new Map();
     
     this.userId = 1;
     this.debateId = 1;
     this.argumentId = 1;
     this.citationId = 1;
+    this.liveDebateId = 1;
+    this.recordingId = 1;
     
     // Create a demo user
     this.createUser({
@@ -188,6 +213,7 @@ export class MemStorage implements IStorage {
       verificationStatus: "pending",
       likesCount: 0,
       aiAnalysis: null,
+      isOpeningStatement: insertArgument.isOpeningStatement || false,
       createdAt: new Date()
     };
     this.arguments.set(id, argument);
@@ -245,6 +271,7 @@ export class MemStorage implements IStorage {
     const citation: Citation = {
       ...insertCitation,
       id,
+      url: insertCitation.url || null,
       verificationStatus: "pending",
       disputeReason: null,
       createdAt: new Date()
@@ -267,6 +294,127 @@ export class MemStorage implements IStorage {
     
     this.citations.set(citationId, updatedCitation);
     return updatedCitation;
+  }
+
+  // LiveDebate methods
+  async getLiveDebate(id: number): Promise<LiveDebate | undefined> {
+    return this.liveDebates.get(id);
+  }
+
+  async getLiveDebateByDebateId(debateId: number): Promise<LiveDebate | undefined> {
+    return Array.from(this.liveDebates.values()).find(
+      (liveDebate) => liveDebate.debateId === debateId
+    );
+  }
+
+  async getLiveDebatesByStatus(status: string): Promise<LiveDebate[]> {
+    return Array.from(this.liveDebates.values()).filter(
+      (liveDebate) => liveDebate.status === status
+    );
+  }
+
+  async createLiveDebate(insertLiveDebate: InsertLiveDebate): Promise<LiveDebate> {
+    const id = this.liveDebateId++;
+    const liveDebate: LiveDebate = {
+      ...insertLiveDebate,
+      id,
+      status: "scheduled",
+      actualStartTime: null,
+      endTime: null,
+      moderatorUserId: insertLiveDebate.moderatorUserId || null,
+      createdAt: new Date()
+    };
+    this.liveDebates.set(id, liveDebate);
+    return liveDebate;
+  }
+
+  async updateLiveDebateStatus(liveDebateId: number, status: string, startTime?: Date, endTime?: Date): Promise<LiveDebate> {
+    const liveDebate = await this.getLiveDebate(liveDebateId);
+    if (!liveDebate) {
+      throw new Error("Live debate not found");
+    }
+    
+    const updatedLiveDebate: LiveDebate = {
+      ...liveDebate,
+      status,
+      actualStartTime: startTime || liveDebate.actualStartTime,
+      endTime: endTime || liveDebate.endTime
+    };
+    
+    this.liveDebates.set(liveDebateId, updatedLiveDebate);
+    return updatedLiveDebate;
+  }
+
+  // Recording methods
+  async getRecording(id: number): Promise<Recording | undefined> {
+    return this.recordings.get(id);
+  }
+
+  async getRecordingsByLiveDebate(liveDebateId: number): Promise<Recording[]> {
+    return Array.from(this.recordings.values()).filter(
+      (recording) => recording.liveDebateId === liveDebateId
+    );
+  }
+
+  async createRecording(insertRecording: InsertRecording): Promise<Recording> {
+    const id = this.recordingId++;
+    const recording: Recording = {
+      ...insertRecording,
+      id,
+      status: "processing",
+      transcription: null,
+      highlights: [],
+      aiSummary: null,
+      createdAt: new Date()
+    };
+    this.recordings.set(id, recording);
+    return recording;
+  }
+
+  async updateRecordingStatus(recordingId: number, status: string): Promise<Recording> {
+    const recording = await this.getRecording(recordingId);
+    if (!recording) {
+      throw new Error("Recording not found");
+    }
+    
+    const updatedRecording: Recording = {
+      ...recording,
+      status
+    };
+    
+    this.recordings.set(recordingId, updatedRecording);
+    return updatedRecording;
+  }
+
+  async updateRecordingTranscription(recordingId: number, transcription: string, aiSummary?: string): Promise<Recording> {
+    const recording = await this.getRecording(recordingId);
+    if (!recording) {
+      throw new Error("Recording not found");
+    }
+    
+    const updatedRecording: Recording = {
+      ...recording,
+      transcription,
+      aiSummary: aiSummary || recording.aiSummary
+    };
+    
+    this.recordings.set(recordingId, updatedRecording);
+    return updatedRecording;
+  }
+  
+  async updateRecordingHighlights(recordingId: number, highlights: any[]): Promise<Recording> {
+    const recording = await this.getRecording(recordingId);
+    if (!recording) {
+      throw new Error("Recording not found");
+    }
+    
+    const updatedRecording: Recording = {
+      ...recording,
+      highlights
+    };
+    
+    this.recordings.set(recordingId, updatedRecording);
+    return updatedRecording;
   }
 }
 
