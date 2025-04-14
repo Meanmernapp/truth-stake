@@ -11,6 +11,7 @@ import ActiveDebates from "@/pages/active-debates";
 import Rankings from "@/pages/rankings";
 import HowItWorks from "@/pages/how-it-works";
 import Profile from "@/pages/profile";
+import AdminDashboard from "@/pages/admin";
 
 function Router() {
   return (
@@ -25,6 +26,7 @@ function Router() {
           <Route path="/rankings" component={Rankings} />
           <Route path="/how-it-works" component={HowItWorks} />
           <Route path="/profile/:id" component={Profile} />
+          <Route path="/admin" component={AdminDashboard} />
           <Route component={NotFound} />
         </Switch>
       </div>
