@@ -3,14 +3,13 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { 
-  AlertTriangle, AlignLeft, Check, X, ExternalLink, 
-  MessageSquare, Quote, FileText, Eye
+  AlertTriangle, AlignLeft, Check, X, ExternalLink, MessageSquare, 
+  Quote, FileText, Eye, Shield, User, Calendar, Clock
 } from "lucide-react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Separator } from "@/components/ui/separator";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import {
   AlertDialog,
@@ -44,11 +43,11 @@ interface ModQueueTabProps {
   pendingItems: ModQueueItem[];
 }
 
-export default function ModQueueTab({ pendingItems }: ModQueueTabProps) {
-  const [activeTab, setActiveTab] = useState<string>("all");
-  const [moderationNote, setModerationNote] = useState("");
+export default function ModQueueTab({ pendingItems = [] }: ModQueueTabProps) {
   const [selectedItem, setSelectedItem] = useState<ModQueueItem | null>(null);
+  const [moderationNote, setModerationNote] = useState("");
   const [action, setAction] = useState<"approve" | "reject" | null>(null);
+  const [activeTab, setActiveTab] = useState<string>("all");
   
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -170,7 +169,7 @@ export default function ModQueueTab({ pendingItems }: ModQueueTabProps) {
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {filterItemsByType(tabValue).length === 0 ? (
                 <div className="col-span-full py-12 text-center">
-                  <AlertTriangle className="mx-auto h-8 w-8 text-gray-400" />
+                  <Shield className="mx-auto h-8 w-8 text-gray-400" />
                   <h3 className="mt-2 text-lg font-medium">No pending items</h3>
                   <p className="text-gray-500">
                     There are no items requiring moderation in this category.
@@ -179,82 +178,57 @@ export default function ModQueueTab({ pendingItems }: ModQueueTabProps) {
               ) : (
                 filterItemsByType(tabValue).map(item => (
                   <Card key={`${item.type}-${item.id}`} className="overflow-hidden">
-                    <CardHeader className="pb-2">
+                    <CardContent className="p-4 space-y-3">
                       <div className="flex justify-between items-start">
-                        <Badge variant="outline" className="mb-1 flex items-center gap-1">
+                        <Badge variant="outline" className="flex items-center gap-1">
                           {getTypeIcon(item.type)}
                           <span className="capitalize">{item.type}</span>
                         </Badge>
                         
-                        {item.type === "report" && (
-                          <Badge variant="destructive">Reported Content</Badge>
-                        )}
-                      </div>
-                      <CardTitle className="text-base line-clamp-1">
-                        {item.type === "citation" ? item.sourceUrl : item.content.split(' ').slice(0, 6).join(' ') + '...'}
-                      </CardTitle>
-                      <CardDescription className="flex items-center justify-between">
-                        <span>By {item.authorName}</span>
-                        {item.debateTitle && (
-                          <Badge variant="outline" className="ml-auto">
-                            {item.debateTitle}
-                          </Badge>
-                        )}
-                      </CardDescription>
-                    </CardHeader>
-                    <CardContent className="pb-2">
-                      <div className="mb-3">
-                        <div className="text-sm text-gray-600 line-clamp-3">
-                          {item.content}
+                        <div className="flex items-center text-xs text-gray-500">
+                          <Clock className="h-3 w-3 mr-1" />
+                          <span>{item.dateCreated}</span>
                         </div>
-                        
-                        {item.reason && (
-                          <div className="mt-2 p-2 bg-red-50 border border-red-100 rounded-sm">
-                            <p className="text-xs font-medium text-red-700">Reason for review:</p>
-                            <p className="text-xs text-red-600">{item.reason}</p>
+                      </div>
+                      
+                      <div>
+                        <h4 className="font-medium line-clamp-1">{item.content.split(' ').slice(0, 6).join(' ') + '...'}</h4>
+                        <div className="flex items-center gap-1 mt-1 text-xs text-gray-500">
+                          <User className="h-3 w-3" />
+                          <span>By {item.authorName}</span>
+                        </div>
+                        {item.debateTitle && (
+                          <div className="flex items-center gap-1 mt-1 text-xs text-gray-500">
+                            <FileText className="h-3 w-3" />
+                            <span>In: {item.debateTitle}</span>
                           </div>
                         )}
                       </div>
                       
-                      {item.type === "citation" && item.sourceUrl && (
-                        <a 
-                          href={item.sourceUrl} 
-                          target="_blank" 
-                          rel="noopener noreferrer" 
-                          className="text-xs text-blue-600 hover:underline flex items-center mb-2"
-                        >
-                          <ExternalLink className="h-3 w-3 mr-1" />
-                          Verify Source
-                        </a>
+                      {item.reason && (
+                        <div className="p-2 bg-amber-50 border border-amber-100 rounded-sm text-xs">
+                          <p className="font-medium text-amber-700">Flagged because:</p>
+                          <p className="text-amber-800">{item.reason}</p>
+                        </div>
                       )}
                       
-                      {item.debateId && (
-                        <a 
-                          href={`/debate/${item.debateId}`} 
-                          target="_blank" 
-                          rel="noopener noreferrer" 
-                          className="text-xs text-blue-600 hover:underline flex items-center mb-2"
-                        >
-                          <Eye className="h-3 w-3 mr-1" />
-                          View in Debate
-                        </a>
-                      )}
-                      
-                      <div className="flex justify-end gap-2 mt-2">
+                      <div className="flex justify-end gap-2 pt-2">
                         <Button 
-                          variant="destructive" 
+                          variant="outline" 
                           size="sm"
+                          className="text-red-600 border-red-200 hover:bg-red-50"
                           onClick={() => confirmModeration(item, "reject")}
                         >
-                          <X className="h-4 w-4 mr-1" />
+                          <X className="h-3.5 w-3.5 mr-1" />
                           Reject
                         </Button>
                         <Button 
-                          variant="default" 
+                          variant="outline" 
                           size="sm"
+                          className="text-green-600 border-green-200 hover:bg-green-50"
                           onClick={() => confirmModeration(item, "approve")}
                         >
-                          <Check className="h-4 w-4 mr-1" />
+                          <Check className="h-3.5 w-3.5 mr-1" />
                           Approve
                         </Button>
                       </div>

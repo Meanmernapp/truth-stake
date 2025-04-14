@@ -13,8 +13,7 @@ import {
   UserPlus,
   BookOpen,
   MessageSquare,
-  Quote,
-  CalendarDays
+  Quote
 } from "lucide-react";
 import {
   BarChart,
@@ -32,79 +31,73 @@ import {
   Line,
 } from "recharts";
 
-interface StatData {
-  totalUsers: number;
-  activeUsers: number;
-  newUsers: number;
-  userGrowth: number;
-  totalDebates: number;
-  activeDebates: number;
-  newDebates: number;
-  debateGrowth: number;
-  totalArguments: number;
-  newArguments: number;
-  argumentsPerDebate: number;
-  totalCitations: number;
-  citationAccuracy: string;
-  verifiedCitations: number;
-  disputedCitations: number;
-  pendingCitations: number;
-  debatesByCategory: {
-    name: string;
-    value: number;
-  }[];
-  recentActivity: {
-    date: string;
-    users: number;
-    debates: number;
-    arguments: number;
-  }[];
-  sideDistribution: {
-    name: string;
-    value: number;
-  }[];
-  userEngagement: {
-    name: string;
-    value: number;
-  }[];
-}
+// Chart colors
+const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8', '#82ca9d'];
+
+// Mock data generator (this would normally come from your API)
+const generateMockData = () => {
+  return {
+    totalUsers: 1250,
+    activeUsers: 352,
+    newUsers: 48,
+    userGrowth: 12.4,
+    totalDebates: 286,
+    activeDebates: 73,
+    newDebates: 15,
+    debateGrowth: 8.7,
+    totalArguments: 2108,
+    newArguments: 124,
+    argumentsPerDebate: 7.4,
+    totalCitations: 3456,
+    citationAccuracy: "72%",
+    verifiedCitations: 2489,
+    disputedCitations: 632,
+    pendingCitations: 335,
+    
+    // Chart data
+    debatesByCategory: [
+      { name: "Politics", value: 87 },
+      { name: "Science", value: 63 },
+      { name: "Ethics", value: 52 },
+      { name: "Economics", value: 38 },
+      { name: "Technology", value: 34 },
+      { name: "Other", value: 12 },
+    ],
+    
+    recentActivity: [
+      { date: "Apr 08", users: 12, debates: 3, arguments: 28 },
+      { date: "Apr 09", users: 14, debates: 5, arguments: 42 },
+      { date: "Apr 10", users: 8, debates: 2, arguments: 23 },
+      { date: "Apr 11", users: 11, debates: 4, arguments: 36 },
+      { date: "Apr 12", users: 16, debates: 6, arguments: 51 },
+      { date: "Apr 13", users: 7, debates: 3, arguments: 19 },
+      { date: "Apr 14", users: 13, debates: 5, arguments: 32 },
+    ],
+    
+    sideDistribution: [
+      { name: "Proponent", value: 1083 },
+      { name: "Opponent", value: 942 },
+      { name: "Neutral", value: 83 },
+    ],
+    
+    userEngagement: [
+      { name: "1 Debate", value: 425 },
+      { name: "2-5 Debates", value: 310 },
+      { name: "6-10 Debates", value: 183 },
+      { name: "10+ Debates", value: 142 },
+    ],
+  };
+};
 
 interface StatsTabProps {
-  stats?: StatData;
+  stats?: any;
 }
-
-const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8', '#82ca9d'];
 
 export default function StatsTab({ stats }: StatsTabProps) {
   const [timeRange, setTimeRange] = useState("7days");
   
-  // Default data if stats not provided
-  const defaultData: StatData = {
-    totalUsers: 0,
-    activeUsers: 0,
-    newUsers: 0,
-    userGrowth: 0,
-    totalDebates: 0,
-    activeDebates: 0,
-    newDebates: 0,
-    debateGrowth: 0,
-    totalArguments: 0,
-    newArguments: 0,
-    argumentsPerDebate: 0,
-    totalCitations: 0,
-    citationAccuracy: "0%",
-    verifiedCitations: 0,
-    disputedCitations: 0,
-    pendingCitations: 0,
-    debatesByCategory: [],
-    recentActivity: [],
-    sideDistribution: [],
-    userEngagement: []
-  };
-  
-  const data = stats || defaultData;
-  
-  const formatPercentage = (value: number) => `${value}%`;
+  // Use provided stats or generate mock data
+  const data = stats || generateMockData();
   
   return (
     <div className="space-y-4">
@@ -276,7 +269,7 @@ export default function StatsTab({ stats }: StatsTabProps) {
                     dataKey="value"
                     label={({ name, percent }) => `${name}: ${(percent * 100).toFixed(0)}%`}
                   >
-                    {data.debatesByCategory.map((entry, index) => (
+                    {data.debatesByCategory.map((entry: any, index: number) => (
                       <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                     ))}
                   </Pie>

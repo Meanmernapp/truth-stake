@@ -7,14 +7,19 @@ export const users = pgTable("users", {
   id: serial("id").primaryKey(),
   username: text("username").notNull().unique(),
   password: text("password").notNull(),
+  email: text("email"),
+  role: text("role").notNull().default("user"), // "user", "moderator", "admin"
+  status: text("status").notNull().default("active"), // "active", "suspended", "deleted"
   balance: doublePrecision("balance").notNull().default(100),
   reputation: integer("reputation").notNull().default(0),
+  lastLoginAt: timestamp("last_login_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
 export const insertUserSchema = createInsertSchema(users).pick({
   username: true,
   password: true,
+  email: true,
 });
 
 // Debate schema
@@ -24,9 +29,13 @@ export const debates = pgTable("debates", {
   description: text("description").notNull(),
   creatorId: integer("creator_id").notNull().references(() => users.id),
   category: text("category").notNull(),
+  status: text("status").notNull().default("pending"), // "pending", "active", "completed", "locked", "suspended"
   totalStake: doublePrecision("total_stake").notNull().default(0),
   verifiedPercentage: doublePrecision("verified_percentage").notNull().default(0),
   argumentsCount: integer("arguments_count").notNull().default(0),
+  proponentCount: integer("proponent_count").notNull().default(0),
+  opponentCount: integer("opponent_count").notNull().default(0),
+  featured: boolean("featured").notNull().default(false),
   endTime: timestamp("end_time").notNull(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
@@ -52,6 +61,7 @@ export const debateArguments = pgTable("arguments", {
   likesCount: integer("likes_count").notNull().default(0),
   aiAnalysis: text("ai_analysis"),
   isOpeningStatement: boolean("is_opening_statement").notNull().default(false),
+  moderationStatus: text("moderation_status").notNull().default("approved"), // "pending", "approved", "rejected"
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
