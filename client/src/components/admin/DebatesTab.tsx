@@ -3,22 +3,27 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getQueryFn, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Debate } from "@shared/schema";
+import { formatDate, truncateText } from "@/lib/utils";
 import { 
-  Search, Filter, ArrowUp, ArrowDown, MoreHorizontal, 
-  Edit, Trash2, Eye, ArrowUpDown, Check, Ban, Calendar
+  Search, 
+  Tag, 
+  Calendar, 
+  MoreHorizontal, 
+  Eye, 
+  Edit, 
+  Flag,
+  Trash2,
+  ArrowUpDown,
+  Plus,
+  Lock,
+  Unlock,
+  CheckCircle,
+  XCircle
 } from "lucide-react";
-import { format } from "date-fns";
 
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-  DropdownMenuSeparator,
-} from "@/components/ui/dropdown-menu";
+import { Badge } from "@/components/ui/badge";
 import {
   Table,
   TableBody,
@@ -27,6 +32,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -44,29 +57,29 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Badge } from "@/components/ui/badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Card, CardContent } from "@/components/ui/card";
 
 export default function DebatesTab() {
   const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<string | null>(null);
+  const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
   const [sortField, setSortField] = useState("createdAt");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
-  const [statusFilter, setStatusFilter] = useState<string | null>(null);
   const [debateToDelete, setDebateToDelete] = useState<number | null>(null);
   
   const { toast } = useToast();
   const queryClient = useQueryClient();
   
-  // Fetch all debates
+  // Fetch debates
   const { data: debates = [], isLoading } = useQuery({
     queryKey: ['/api/debates'],
-    queryFn: getQueryFn<Debate[]>({ on401: "throw" }),
+    queryFn: getQueryFn<Debate[]>({ on401: "returnNull" }),
   });
   
   // Delete debate mutation
   const deleteDebateMutation = useMutation({
     mutationFn: async (debateId: number) => {
-      return apiRequest("DELETE", `/api/admin/debates/${debateId}`);
+      return apiRequest("DELETE", `/api/debates/${debateId}`);
     },
     onSuccess: () => {
       toast({
@@ -88,12 +101,12 @@ export default function DebatesTab() {
   // Update debate status mutation
   const updateDebateStatusMutation = useMutation({
     mutationFn: async ({ debateId, status }: { debateId: number, status: string }) => {
-      return apiRequest("PATCH", `/api/admin/debates/${debateId}/status`, { status });
+      return apiRequest("PATCH", `/api/debates/${debateId}/status`, { status });
     },
     onSuccess: () => {
       toast({
         title: "Status updated",
-        description: "Debate status has been updated successfully.",
+        description: "The debate status has been updated successfully.",
       });
       queryClient.invalidateQueries({ queryKey: ['/api/debates'] });
     },
@@ -106,34 +119,53 @@ export default function DebatesTab() {
     },
   });
   
-  // Filter and sort debates
+  // Filter debates
   const filteredDebates = debates
     .filter(debate => {
+      // Search filter
       const matchesSearch = searchQuery === "" || 
-        debate.title.toLowerCase().includes(searchQuery.toLowerCase());
+        debate.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        debate.description.toLowerCase().includes(searchQuery.toLowerCase());
       
-      const matchesStatus = statusFilter === null || debate.status === statusFilter;
+      // Status filter
+      const matchesStatus = !statusFilter || debate.status === statusFilter;
       
-      return matchesSearch && matchesStatus;
+      // Category filter
+      const matchesCategory = !categoryFilter || debate.category === categoryFilter;
+      
+      return matchesSearch && matchesStatus && matchesCategory;
     })
     .sort((a, b) => {
       const fieldA = a[sortField as keyof Debate];
       const fieldB = b[sortField as keyof Debate];
       
-      if (fieldA < fieldB) return sortDirection === "asc" ? -1 : 1;
-      if (fieldA > fieldB) return sortDirection === "asc" ? 1 : -1;
+      // Handle null/undefined values
+      if (fieldA === null || fieldA === undefined) return sortDirection === "asc" ? -1 : 1;
+      if (fieldB === null || fieldB === undefined) return sortDirection === "asc" ? 1 : -1;
+      
+      if (sortField === "createdAt" || sortField === "endTime") {
+        return sortDirection === "asc" 
+          ? new Date(fieldA as string).getTime() - new Date(fieldB as string).getTime()
+          : new Date(fieldB as string).getTime() - new Date(fieldA as string).getTime();
+      }
+      
+      // String comparison for other fields
+      if (String(fieldA) < String(fieldB)) return sortDirection === "asc" ? -1 : 1;
+      if (String(fieldA) > String(fieldB)) return sortDirection === "asc" ? 1 : -1;
       return 0;
     });
   
+  // Sort handler
   const handleSort = (field: string) => {
     if (field === sortField) {
       setSortDirection(sortDirection === "asc" ? "desc" : "asc");
     } else {
       setSortField(field);
-      setSortDirection("asc");
+      setSortDirection("desc");
     }
   };
   
+  // Delete confirmation
   const confirmDeleteDebate = (debateId: number) => {
     setDebateToDelete(debateId);
   };
@@ -144,145 +176,150 @@ export default function DebatesTab() {
     }
   };
   
+  // Status update handler
   const handleStatusChange = (debateId: number, status: string) => {
     updateDebateStatusMutation.mutate({ debateId, status });
   };
   
-  const getStatusBadge = (status: string) => {
-    switch (status) {
-      case "active":
-        return <Badge variant="success" className="capitalize">Active</Badge>;
-      case "completed":
-        return <Badge variant="secondary" className="capitalize">Completed</Badge>;
-      case "pending":
-        return <Badge variant="outline" className="capitalize">Pending</Badge>;
-      case "locked":
-        return <Badge variant="destructive" className="capitalize">Locked</Badge>;
-      case "suspended":
-        return <Badge variant="destructive" className="capitalize">Suspended</Badge>;
-      default:
-        return <Badge variant="outline" className="capitalize">{status}</Badge>;
-    }
-  };
+  // Unique categories
+  const categories = Array.from(new Set(debates.map(debate => debate.category)));
   
   return (
     <div className="space-y-4">
-      <div className="flex flex-col sm:flex-row gap-4 justify-between">
-        <div className="flex flex-1 items-center gap-2">
-          <div className="relative flex-1 max-w-sm">
-            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-gray-500" />
-            <Input
-              type="search"
-              placeholder="Search debates..."
-              className="pl-9"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-          </div>
-          
-          <Select 
-            value={statusFilter || ""} 
-            onValueChange={(value) => setStatusFilter(value || null)}
-          >
-            <SelectTrigger className="w-[140px]">
-              <div className="flex items-center gap-2">
-                <Filter className="h-4 w-4" />
-                <span>{statusFilter || "All Status"}</span>
-              </div>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="">All Status</SelectItem>
-              <SelectItem value="active">Active</SelectItem>
-              <SelectItem value="completed">Completed</SelectItem>
-              <SelectItem value="pending">Pending</SelectItem>
-              <SelectItem value="locked">Locked</SelectItem>
-              <SelectItem value="suspended">Suspended</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        
-        <div>
-          <Button>
-            Create New Debate
-          </Button>
-        </div>
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <h3 className="text-lg font-semibold">Debate Management</h3>
+        <Button>
+          <Plus className="mr-2 h-4 w-4" />
+          Create Debate
+        </Button>
       </div>
       
-      <div className="rounded-md border overflow-hidden">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead 
-                className="w-[300px] cursor-pointer hover:bg-gray-100" 
-                onClick={() => handleSort("title")}
-              >
-                <div className="flex items-center">
-                  Title
-                  {sortField === "title" && (
-                    sortDirection === "asc" ? <ArrowUp className="ml-1 h-4 w-4" /> : <ArrowDown className="ml-1 h-4 w-4" />
-                  )}
-                  {sortField !== "title" && <ArrowUpDown className="ml-1 h-4 w-4 opacity-30" />}
-                </div>
-              </TableHead>
-              <TableHead 
-                className="cursor-pointer hover:bg-gray-100" 
-                onClick={() => handleSort("status")}
-              >
-                <div className="flex items-center">
-                  Status
-                  {sortField === "status" && (
-                    sortDirection === "asc" ? <ArrowUp className="ml-1 h-4 w-4" /> : <ArrowDown className="ml-1 h-4 w-4" />
-                  )}
-                  {sortField !== "status" && <ArrowUpDown className="ml-1 h-4 w-4 opacity-30" />}
-                </div>
-              </TableHead>
-              <TableHead 
-                className="cursor-pointer hover:bg-gray-100" 
-                onClick={() => handleSort("createdAt")}
-              >
-                <div className="flex items-center">
-                  Created
-                  {sortField === "createdAt" && (
-                    sortDirection === "asc" ? <ArrowUp className="ml-1 h-4 w-4" /> : <ArrowDown className="ml-1 h-4 w-4" />
-                  )}
-                  {sortField !== "createdAt" && <ArrowUpDown className="ml-1 h-4 w-4 opacity-30" />}
-                </div>
-              </TableHead>
-              <TableHead>Arguments</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {isLoading ? (
+      {/* Filters */}
+      <div className="flex flex-wrap gap-4">
+        <div className="relative flex-1 max-w-sm">
+          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-gray-500" />
+          <Input
+            type="search"
+            placeholder="Search debates..."
+            className="pl-9"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+        </div>
+        
+        <Select 
+          value={statusFilter || ""} 
+          onValueChange={(value) => setStatusFilter(value || null)}
+        >
+          <SelectTrigger className="w-[140px]">
+            <div className="flex items-center gap-2">
+              <Tag className="h-4 w-4" />
+              <span>{statusFilter || "All Status"}</span>
+            </div>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="">All Status</SelectItem>
+            <SelectItem value="active">Active</SelectItem>
+            <SelectItem value="completed">Completed</SelectItem>
+            <SelectItem value="draft">Draft</SelectItem>
+            <SelectItem value="suspended">Suspended</SelectItem>
+          </SelectContent>
+        </Select>
+        
+        <Select 
+          value={categoryFilter || ""} 
+          onValueChange={(value) => setCategoryFilter(value || null)}
+        >
+          <SelectTrigger className="w-[140px]">
+            <div className="flex items-center gap-2">
+              <Tag className="h-4 w-4" />
+              <span>{categoryFilter || "All Categories"}</span>
+            </div>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="">All Categories</SelectItem>
+            {categories.map(category => (
+              <SelectItem key={category} value={category}>{category}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      
+      {/* Debates Table */}
+      {isLoading ? (
+        <div className="rounded-md border p-8 flex justify-center">
+          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+        </div>
+      ) : filteredDebates.length === 0 ? (
+        <Card>
+          <CardContent className="flex flex-col items-center justify-center pt-6 pb-8">
+            <h3 className="text-lg font-medium text-gray-700 mb-1">No Debates Found</h3>
+            <p className="text-sm text-gray-500 text-center max-w-sm">
+              No debates match your current filters. Try adjusting your search criteria.
+            </p>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="rounded-md border overflow-hidden">
+          <Table>
+            <TableHeader>
               <TableRow>
-                <TableCell colSpan={5} className="text-center py-8">
-                  <div className="flex justify-center">
-                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+                <TableHead 
+                  className="cursor-pointer hover:bg-gray-100" 
+                  onClick={() => handleSort("title")}
+                >
+                  <div className="flex items-center">
+                    Title
+                    <ArrowUpDown className="ml-1 h-4 w-4 opacity-50" />
                   </div>
-                </TableCell>
+                </TableHead>
+                <TableHead>Category</TableHead>
+                <TableHead 
+                  className="cursor-pointer hover:bg-gray-100" 
+                  onClick={() => handleSort("createdAt")}
+                >
+                  <div className="flex items-center">
+                    Created
+                    <ArrowUpDown className="ml-1 h-4 w-4 opacity-50" />
+                  </div>
+                </TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Arguments</TableHead>
+                <TableHead className="text-right">Actions</TableHead>
               </TableRow>
-            ) : filteredDebates.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={5} className="text-center py-8 text-gray-500">
-                  No debates found
-                </TableCell>
-              </TableRow>
-            ) : (
-              filteredDebates.map((debate) => (
+            </TableHeader>
+            <TableBody>
+              {filteredDebates.map((debate) => (
                 <TableRow key={debate.id}>
-                  <TableCell className="font-medium">{debate.title}</TableCell>
-                  <TableCell>{getStatusBadge(debate.status)}</TableCell>
                   <TableCell>
-                    <div className="flex items-center gap-1">
-                      <Calendar className="h-3.5 w-3.5 text-gray-500" />
-                      <span>{format(new Date(debate.createdAt), "MMM d, yyyy")}</span>
+                    <div className="font-medium">{truncateText(debate.title, 60)}</div>
+                    <div className="text-xs text-gray-500 mt-1">{truncateText(debate.description, 80)}</div>
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant="outline" className="capitalize">
+                      {debate.category}
+                    </Badge>
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex items-center text-sm text-gray-500">
+                      <Calendar className="h-3.5 w-3.5 mr-1" />
+                      {formatDate(new Date(debate.createdAt))}
                     </div>
                   </TableCell>
                   <TableCell>
-                    <div className="flex gap-1">
-                      <Badge variant="outline" className="bg-blue-50">Pro: {debate.proponentCount || 0}</Badge>
-                      <Badge variant="outline" className="bg-red-50">Con: {debate.opponentCount || 0}</Badge>
-                    </div>
+                    <Badge 
+                      variant={
+                        debate.status === "active" ? "success" :
+                        debate.status === "completed" ? "default" :
+                        debate.status === "suspended" ? "destructive" : "secondary"
+                      }
+                      className="capitalize"
+                    >
+                      {debate.status}
+                    </Badge>
+                  </TableCell>
+                  <TableCell>
+                    {debate.argumentsCount || (debate.proponentCount + debate.opponentCount)}
                   </TableCell>
                   <TableCell className="text-right">
                     <DropdownMenu>
@@ -293,35 +330,41 @@ export default function DebatesTab() {
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
                         <DropdownMenuLabel>Actions</DropdownMenuLabel>
-                        <DropdownMenuItem onClick={() => window.location.href = `/debate/${debate.id}`}>
+                        <DropdownMenuItem onClick={() => window.location.href = `/debates/${debate.id}`}>
                           <Eye className="mr-2 h-4 w-4" />
-                          View
+                          View Debate
                         </DropdownMenuItem>
-                        <DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => window.location.href = `/admin/edit-debate/${debate.id}`}>
                           <Edit className="mr-2 h-4 w-4" />
-                          Edit
+                          Edit Debate
                         </DropdownMenuItem>
+                        
                         <DropdownMenuSeparator />
-                        <DropdownMenuLabel>Moderation</DropdownMenuLabel>
+                        <DropdownMenuLabel>Status</DropdownMenuLabel>
                         {debate.status !== "active" && (
                           <DropdownMenuItem onClick={() => handleStatusChange(debate.id, "active")}>
-                            <Check className="mr-2 h-4 w-4 text-green-600" />
-                            Activate
+                            <Unlock className="mr-2 h-4 w-4 text-green-600" />
+                            Set as Active
                           </DropdownMenuItem>
                         )}
-                        {debate.status !== "locked" && (
-                          <DropdownMenuItem onClick={() => handleStatusChange(debate.id, "locked")}>
-                            <Ban className="mr-2 h-4 w-4 text-amber-600" />
-                            Lock
+                        {debate.status !== "completed" && (
+                          <DropdownMenuItem onClick={() => handleStatusChange(debate.id, "completed")}>
+                            <CheckCircle className="mr-2 h-4 w-4 text-blue-600" />
+                            Mark as Completed
                           </DropdownMenuItem>
                         )}
                         {debate.status !== "suspended" && (
                           <DropdownMenuItem onClick={() => handleStatusChange(debate.id, "suspended")}>
-                            <Ban className="mr-2 h-4 w-4 text-red-600" />
-                            Suspend
+                            <Lock className="mr-2 h-4 w-4 text-red-600" />
+                            Suspend Debate
                           </DropdownMenuItem>
                         )}
+                        
                         <DropdownMenuSeparator />
+                        <DropdownMenuItem onClick={() => window.location.href = `/admin/reports?debateId=${debate.id}`}>
+                          <Flag className="mr-2 h-4 w-4 text-amber-600" />
+                          View Reports
+                        </DropdownMenuItem>
                         <DropdownMenuItem 
                           className="text-red-600" 
                           onClick={() => confirmDeleteDebate(debate.id)}
@@ -333,12 +376,13 @@ export default function DebatesTab() {
                     </DropdownMenu>
                   </TableCell>
                 </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-      </div>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
       
+      {/* Delete confirmation dialog */}
       <AlertDialog open={debateToDelete !== null} onOpenChange={(open) => !open && setDebateToDelete(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>

@@ -3,22 +3,26 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getQueryFn, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { User } from "@shared/schema";
-import {
-  Search, ArrowUp, ArrowDown, MoreHorizontal, Edit, 
-  Trash2, Shield, ArrowUpDown, Ban, DollarSign, Award, UserCheck
+import { formatCurrency } from "@/lib/utils";
+import { 
+  Search, 
+  MoreHorizontal, 
+  Edit, 
+  DollarSign, 
+  Trash2, 
+  Ban, 
+  ArrowUpDown, 
+  ArrowUp, 
+  ArrowDown,
+  Award,
+  UserCheck,
+  Shield
 } from "lucide-react";
-import { format } from "date-fns";
 
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-  DropdownMenuSeparator,
-} from "@/components/ui/dropdown-menu";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
 import {
   Table,
   TableBody,
@@ -27,6 +31,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -44,41 +56,90 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
-import { Badge } from "@/components/ui/badge";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { formatCurrency } from "@/lib/utils";
 
 export default function UsersTab() {
   const [searchQuery, setSearchQuery] = useState("");
-  const [sortField, setSortField] = useState("createdAt");
-  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
+  const [sortField, setSortField] = useState("username");
+  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
   const [userToDelete, setUserToDelete] = useState<number | null>(null);
   const [userToUpdate, setUserToUpdate] = useState<User | null>(null);
-  const [adjustmentAmount, setAdjustmentAmount] = useState(0);
   const [adjustmentType, setAdjustmentType] = useState<"balance" | "reputation">("balance");
+  const [adjustmentAmount, setAdjustmentAmount] = useState<number>(0);
   
   const { toast } = useToast();
   const queryClient = useQueryClient();
   
-  // Fetch all users
-  const { data: users = [], isLoading } = useQuery({
-    queryKey: ['/api/admin/users'],
-    queryFn: getQueryFn<User[]>({ on401: "throw" }),
+  // Mock user data - this would normally come from your API
+  const mockUsers: User[] = [
+    {
+      id: 1,
+      username: "JohnDebater",
+      email: "john@example.com",
+      password: "",
+      role: "admin",
+      status: "active",
+      balance: 125.5,
+      reputation: 87,
+      avatarUrl: null,
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: 2,
+      username: "SarahArguer",
+      email: "sarah@example.com",
+      password: "",
+      role: "moderator",
+      status: "active",
+      balance: 250.75,
+      reputation: 145,
+      avatarUrl: null,
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: 3,
+      username: "DebateMaster",
+      email: "master@example.com",
+      password: "",
+      role: "user",
+      status: "active",
+      balance: 50.25,
+      reputation: 112,
+      avatarUrl: null,
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: 4,
+      username: "LogicalThinker",
+      email: "logic@example.com",
+      password: "",
+      role: "user",
+      status: "suspended",
+      balance: 10.0,
+      reputation: 15,
+      avatarUrl: null,
+      createdAt: new Date().toISOString(),
+    },
+  ];
+  
+  // Fetch users query - using mock data for now
+  const { data: users = mockUsers, isLoading } = useQuery({
+    queryKey: ['/api/users'],
+    queryFn: () => mockUsers,
+    // In a real app, use getQueryFn<User[]>({ on401: "throw" }),
   });
   
   // Delete user mutation
   const deleteUserMutation = useMutation({
     mutationFn: async (userId: number) => {
-      return apiRequest("DELETE", `/api/admin/users/${userId}`);
+      return apiRequest("DELETE", `/api/users/${userId}`);
     },
     onSuccess: () => {
       toast({
         title: "User deleted",
         description: "The user has been successfully deleted.",
       });
-      queryClient.invalidateQueries({ queryKey: ['/api/admin/users'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/users'] });
       setUserToDelete(null);
     },
     onError: (error: any) => {
@@ -93,14 +154,14 @@ export default function UsersTab() {
   // Update user status mutation
   const updateUserStatusMutation = useMutation({
     mutationFn: async ({ userId, status }: { userId: number, status: string }) => {
-      return apiRequest("PATCH", `/api/admin/users/${userId}/status`, { status });
+      return apiRequest("PATCH", `/api/users/${userId}/status`, { status });
     },
     onSuccess: () => {
       toast({
         title: "Status updated",
-        description: "User status has been updated successfully.",
+        description: "The user status has been updated successfully.",
       });
-      queryClient.invalidateQueries({ queryKey: ['/api/admin/users'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/users'] });
     },
     onError: (error: any) => {
       toast({
@@ -114,14 +175,14 @@ export default function UsersTab() {
   // Update user role mutation
   const updateUserRoleMutation = useMutation({
     mutationFn: async ({ userId, role }: { userId: number, role: string }) => {
-      return apiRequest("PATCH", `/api/admin/users/${userId}/role`, { role });
+      return apiRequest("PATCH", `/api/users/${userId}/role`, { role });
     },
     onSuccess: () => {
       toast({
         title: "Role updated",
-        description: "User role has been updated successfully.",
+        description: "The user role has been updated successfully.",
       });
-      queryClient.invalidateQueries({ queryKey: ['/api/admin/users'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/users'] });
     },
     onError: (error: any) => {
       toast({
@@ -135,16 +196,15 @@ export default function UsersTab() {
   // Adjust user balance/reputation mutation
   const adjustUserMutation = useMutation({
     mutationFn: async ({ userId, type, amount }: { userId: number, type: string, amount: number }) => {
-      return apiRequest("PATCH", `/api/admin/users/${userId}/${type}`, { amount });
+      return apiRequest("POST", `/api/users/${userId}/adjust`, { type, amount });
     },
     onSuccess: () => {
       toast({
-        title: `${adjustmentType === "balance" ? "Balance" : "Reputation"} adjusted`,
-        description: `User's ${adjustmentType} has been adjusted successfully.`,
+        title: "Adjustment applied",
+        description: `User ${adjustmentType} has been adjusted successfully.`,
       });
-      queryClient.invalidateQueries({ queryKey: ['/api/admin/users'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/users'] });
       setUserToUpdate(null);
-      setAdjustmentAmount(0);
     },
     onError: (error: any) => {
       toast({
@@ -166,8 +226,13 @@ export default function UsersTab() {
       const fieldA = a[sortField as keyof User];
       const fieldB = b[sortField as keyof User];
       
-      if (fieldA < fieldB) return sortDirection === "asc" ? -1 : 1;
-      if (fieldA > fieldB) return sortDirection === "asc" ? 1 : -1;
+      // Handle null/undefined values
+      if (fieldA === null || fieldA === undefined) return sortDirection === "asc" ? -1 : 1;
+      if (fieldB === null || fieldB === undefined) return sortDirection === "asc" ? 1 : -1;
+      
+      // Safe comparison
+      if (String(fieldA) < String(fieldB)) return sortDirection === "asc" ? -1 : 1;
+      if (String(fieldA) > String(fieldB)) return sortDirection === "asc" ? 1 : -1;
       return 0;
     });
   
