@@ -7,6 +7,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as crypto from "crypto";
 import multer from "multer";
+import Stripe from "stripe";
 
 // Extended WebSocket interface with our custom properties
 interface ExtendedWebSocket extends WebSocket {
@@ -604,6 +605,72 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Payment routes
+  app.post("/api/payments/create-intent", async (req: Request, res: Response) => {
+    try {
+      const { amount, metadata } = req.body;
+      
+      if (!amount || typeof amount !== 'number' || amount <= 0) {
+        return res.status(400).json({ message: "Valid amount is required" });
+      }
+      
+      // Convert dollar amount to cents for Stripe
+      const amountInCents = Math.round(amount * 100);
+      
+      // Import dynamically to avoid loading if STRIPE_SECRET_KEY is not set
+      const { createPaymentIntent } = await import('./lib/stripe');
+      
+      const { clientSecret } = await createPaymentIntent(amountInCents, metadata);
+      
+      res.status(200).json({ clientSecret });
+    } catch (error: any) {
+      console.error("Error creating payment intent:", error);
+      
+      // Check if it's a Stripe error
+      if (error.type && error.type.startsWith('Stripe')) {
+        return res.status(400).json({ message: error.message });
+      }
+      
+      res.status(500).json({ message: "Error processing payment" });
+    }
+  });
+  
+  app.post("/api/payments/add-funds", async (req: Request, res: Response) => {
+    try {
+      const { userId, amount, paymentIntentId } = req.body;
+      
+      if (!userId || !amount || !paymentIntentId) {
+        return res.status(400).json({ message: "User ID, amount, and payment intent ID are required" });
+      }
+      
+      // Retrieve the user
+      const user = await storage.getUser(userId);
+      if (!user) {
+        return res.status(404).json({ message: "User not found" });
+      }
+      
+      // Import stripe dynamically
+      const { getPaymentIntent } = await import('./lib/stripe');
+      
+      // Verify payment is successful
+      const paymentIntent = await getPaymentIntent(paymentIntentId);
+      if (paymentIntent.status !== 'succeeded') {
+        return res.status(400).json({ message: "Payment has not been completed" });
+      }
+      
+      // Add funds to user's balance
+      const updatedUser = await storage.updateUserBalance(userId, amount);
+      
+      // Return updated user (without password)
+      const { password, ...userWithoutPassword } = updatedUser;
+      
+      res.status(200).json(userWithoutPassword);
+    } catch (error) {
+      console.error("Error adding funds to user:", error);
+      res.status(500).json({ message: "Error processing funds" });
+    }
+  });
+  
   // File upload routes
   // Set up multer storage configuration
   const uploadsDir = path.join(process.cwd(), 'uploads');

@@ -13,6 +13,7 @@ export interface IStorage {
   getUserByUsername(username: string): Promise<User | undefined>;
   createUser(user: InsertUser): Promise<User>;
   updateUserBalance(userId: number, amount: number): Promise<User>;
+  updateUserReputation(userId: number, points: number): Promise<User>;
 
   // Debate methods
   getDebate(id: number): Promise<Debate | undefined>;
@@ -104,6 +105,7 @@ export class MemStorage implements IStorage {
       ...insertUser, 
       id, 
       balance: 100,
+      reputation: 0,
       createdAt: new Date()
     };
     this.users.set(id, user);
@@ -119,6 +121,21 @@ export class MemStorage implements IStorage {
     const updatedUser: User = {
       ...user,
       balance: user.balance + amount
+    };
+    
+    this.users.set(userId, updatedUser);
+    return updatedUser;
+  }
+
+  async updateUserReputation(userId: number, points: number): Promise<User> {
+    const user = await this.getUser(userId);
+    if (!user) {
+      throw new Error("User not found");
+    }
+    
+    const updatedUser: User = {
+      ...user,
+      reputation: (user.reputation || 0) + points
     };
     
     this.users.set(userId, updatedUser);
