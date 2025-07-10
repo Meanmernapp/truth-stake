@@ -1,4 +1,8 @@
 {
   "version": 2,
-  "rewrites": [{ "source": "/server/(.*)", "destination": "dist/index.js" }]
+
+  "routes": [
+    { "src": "/api/(.*)", "dest": "/api/index.ts" },
+    { "src": "/(.*)", "dest": "/dist/index.html" }
+  ]
 }
